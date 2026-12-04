@@ -46,7 +46,7 @@ jobs:
             "httr",
             "jsonlite",
             "JBGruber/atrrr"
-          ), dependencies = TRUE)
+          ), dependencies = NA)
         shell: Rscript {0}
       
       - name: Run Citation Classics script
