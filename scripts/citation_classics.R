@@ -6,6 +6,7 @@ library(readr)
 library(glue)
 library(lubridate)
 library(stringr)
+library(tibble)
 
 # Initialize logging
 log_file <- "citation_classics.log"
