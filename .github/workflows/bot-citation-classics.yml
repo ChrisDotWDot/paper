@@ -1,6 +1,4 @@
 
-# .github/workflows/bot-citation-classics.yml
-
 name: "Citation Classics"
 
 on:
@@ -33,19 +31,15 @@ jobs:
       - name: Install R packages
         run: |
           install.packages(
-            "pak",
+            c("pak", "atrrr", "dplyr", "readr", "glue",
+              "lubridate", "stringr", "tibble"),
             repos = "https://cloud.r-project.org"
           )
 
-          pak::pkg_install(c(
-            "atrrr",
-            "dplyr",
-            "readr",
-            "glue",
-            "lubridate",
-            "stringr",
-            "tibble"
-          ))
+          # Verify that atrrr is available
+          stopifnot(requireNamespace("atrrr", quietly = TRUE))
+
+          message("All required R packages installed successfully.")
         shell: Rscript {0}
 
       - name: Run Citation Classics script
@@ -59,12 +53,14 @@ jobs:
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
 
-          git add content/classics/posted-classics.csv || true
+          git add content/classics/posted-classics.csv
 
-          git diff --quiet && git diff --staged --quiet || \
+          if ! git diff --cached --quiet; then
             git commit -m "Update posted classics tracker"
-
-          git push || true
+            git push
+          else
+            echo "No tracker changes to commit."
+          fi
 
       - name: Upload logs
         uses: actions/upload-artifact@v4
