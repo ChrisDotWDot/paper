@@ -1,4 +1,3 @@
-
 name: "Citation Classics"
 
 on:
@@ -31,13 +30,25 @@ jobs:
       - name: Install R packages
         run: |
           install.packages(
-            c("pak", "atrrr", "dplyr", "readr", "glue",
-              "lubridate", "stringr", "tibble"),
+            c("atrrr", "dplyr", "readr", "glue",
+              "lubridate", "stringr", "tibble", "jsonlite"),
             repos = "https://cloud.r-project.org"
           )
 
-          # Verify that atrrr is available
-          stopifnot(requireNamespace("atrrr", quietly = TRUE))
+          # Verify required packages
+          required <- c(
+            "atrrr", "dplyr", "readr", "glue",
+            "lubridate", "stringr", "tibble", "jsonlite"
+          )
+
+          missing <- required[
+            !vapply(required, requireNamespace,
+                    logical(1), quietly = TRUE)
+          ]
+
+          if (length(missing) > 0) {
+            stop("Missing packages: ", paste(missing, collapse = ", "))
+          }
 
           message("All required R packages installed successfully.")
         shell: Rscript {0}
