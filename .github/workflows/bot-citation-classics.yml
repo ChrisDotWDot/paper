@@ -11,14 +11,23 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # --------------------------------------------------
+      # 1. Checkout repository
+      # --------------------------------------------------
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # --------------------------------------------------
+      # 2. Setup R
+      # --------------------------------------------------
       - name: Setup R
         uses: r-lib/actions/setup-r@v2
         with:
           r-version: 'release'
 
+      # --------------------------------------------------
+      # 3. Install system dependencies
+      # --------------------------------------------------
       - name: Install system dependencies
         run: |
           sudo apt-get update
@@ -27,38 +36,102 @@ jobs:
             libssl-dev \
             libxml2-dev
 
+      # --------------------------------------------------
+      # 4. Install jsonlite separately
+      # --------------------------------------------------
+      - name: Install jsonlite
+        run: |
+          install.packages(
+            "jsonlite",
+            repos = "https://cloud.r-project.org"
+          )
+
+          stopifnot(requireNamespace("jsonlite", quietly = TRUE))
+
+          message("jsonlite version: ",
+                  packageVersion("jsonlite"))
+
+          message("jsonlite location: ",
+                  find.package("jsonlite"))
+        shell: Rscript {0}
+
+      # --------------------------------------------------
+      # 5. Install remaining R packages
+      # --------------------------------------------------
       - name: Install R packages
         run: |
           install.packages(
             c("atrrr", "dplyr", "readr", "glue",
-              "lubridate", "stringr", "tibble", "jsonlite"),
+              "lubridate", "stringr", "tibble"),
             repos = "https://cloud.r-project.org"
           )
 
-          # Verify required packages
           required <- c(
-            "atrrr", "dplyr", "readr", "glue",
-            "lubridate", "stringr", "tibble", "jsonlite"
+            "atrrr",
+            "dplyr",
+            "readr",
+            "glue",
+            "lubridate",
+            "stringr",
+            "tibble",
+            "jsonlite"
           )
 
           missing <- required[
-            !vapply(required, requireNamespace,
-                    logical(1), quietly = TRUE)
+            !vapply(
+              required,
+              requireNamespace,
+              logical(1),
+              quietly = TRUE
+            )
           ]
 
           if (length(missing) > 0) {
-            stop("Missing packages: ", paste(missing, collapse = ", "))
+            stop(
+              "Missing packages: ",
+              paste(missing, collapse = ", ")
+            )
           }
 
           message("All required R packages installed successfully.")
         shell: Rscript {0}
 
-      - name: Run Citation Classics script
+      # --------------------------------------------------
+      # 6. Diagnose R environment and run script
+      # --------------------------------------------------
+      - name: Run Citation Classics
         env:
           ATR_PW: ${{ secrets.ATR_PW }}
         run: |
+          Rscript -e '
+            cat("R version:", R.version.string, "\n")
+
+            cat("\nLibrary paths:\n")
+            print(.libPaths())
+
+            cat("\njsonlite available:",
+                requireNamespace("jsonlite", quietly = TRUE), "\n")
+
+            cat("jsonlite version:",
+                as.character(packageVersion("jsonlite")), "\n")
+
+            cat("jsonlite location:",
+                find.package("jsonlite"), "\n")
+
+            cat("\nhttr2 available:",
+                requireNamespace("httr2", quietly = TRUE), "\n")
+
+            if (requireNamespace("httr2", quietly = TRUE)) {
+              cat("httr2 version:",
+                  as.character(packageVersion("httr2")), "\n")
+            }
+          '
+
           Rscript scripts/citation_classics.R
 
+      # --------------------------------------------------
+      # 7. Commit tracking file
+      # --------------------------------------------------
       - name: Commit tracking file
         run: |
           git config --local user.email "action@github.com"
@@ -73,6 +146,9 @@ jobs:
             echo "No tracker changes to commit."
           fi
 
+      # --------------------------------------------------
+      # 8. Upload logs (even if workflow fails)
+      # --------------------------------------------------
       - name: Upload logs
         uses: actions/upload-artifact@v4
         if: always()
