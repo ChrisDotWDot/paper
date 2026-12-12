@@ -1,4 +1,5 @@
 name: "Update Bot"
+
 on:
   schedule:
     - cron: '0 1,13 * * *'
@@ -13,16 +14,26 @@ on:
 jobs:
   feed-updates:
     name: bot
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+
     steps:
+      # --------------------------------------------------
+      # 1. Checkout repository
+      # --------------------------------------------------
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # --------------------------------------------------
+      # 2. Setup R
+      # --------------------------------------------------
       - name: Setup R
         uses: r-lib/actions/setup-r@v2
         with:
           r-version: 'release'
 
+      # --------------------------------------------------
+      # 3. Install system dependencies
+      # --------------------------------------------------
       - name: Install system dependencies
         run: |
           sudo apt-get update
@@ -33,12 +44,37 @@ jobs:
             libgit2-dev \
             build-essential
 
+      # --------------------------------------------------
+      # 4. Install R packages
+      # --------------------------------------------------
       - name: Install R packages
         env:
           GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          install.packages("pak", repos = "https://cloud.r-project.org")
-          pak::pkg_install(c(
+          install.packages(
+            "pak",
+            repos = "https://cloud.r-project.org"
+          )
+
+          pak::pkg_install(
+            c(
+              "Rcpp",
+              "jsonlite",
+              "dplyr",
+              "renv",
+              "tidyRSS",
+              "lubridate",
+              "stringr",
+              "glue",
+              "purrr",
+              "xml2",
+              "JBGruber/atrrr"
+            ),
+            dependencies = c("Depends", "Imports", "LinkingTo")
+          )
+
+          # Verify required packages
+          required <- c(
             "Rcpp",
             "jsonlite",
             "dplyr",
@@ -49,23 +85,50 @@ jobs:
             "glue",
             "purrr",
             "xml2",
-            "JBGruber/atrrr"
-          ), dependencies = c("Depends", "Imports", "LinkingTo"))
+            "atrrr"
+          )
+
+          missing <- required[
+            !vapply(
+              required,
+              requireNamespace,
+              logical(1),
+              quietly = TRUE
+            )
+          ]
+
+          if (length(missing) > 0) {
+            stop(
+              "Missing packages: ",
+              paste(missing, collapse = ", ")
+            )
+          }
+
+          message("All required R packages installed successfully.")
+
         shell: Rscript {0}
 
+      # --------------------------------------------------
+      # 5. Run bot
+      # --------------------------------------------------
       - name: Run bot
         env:
           GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
           ATR_PW: ${{ secrets.ATR_PW }}
         run: |
           Rscript bot.R
+
           if [ -f bluesky_post_errors.log ]; then
             echo "=== Bot Log Output ==="
             cat bluesky_post_errors.log
           fi
 
+      # --------------------------------------------------
+      # 6. Upload logs as artifacts
+      # --------------------------------------------------
       - name: Upload logs as artifacts
         uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: bluesky-logs
           path: bluesky_post_errors.log
