@@ -71,31 +71,49 @@ if (!file.exists(facts_file)) {
   log_message("Sample facts file created")
 }
 
-# Load facts
-facts <- read_csv(facts_file, show_col_types = FALSE)
+
+# Load facts (IDs stored as character)
+facts <- read_csv(
+  facts_file,
+  col_types = cols(id = col_character()),
+  show_col_types = FALSE
+)
 log_message(paste("Loaded", nrow(facts), "facts"))
 
 # Load or create used facts tracker
 if (file.exists(used_file)) {
-  used_facts <- read_csv(used_file, show_col_types = FALSE)
+  used_facts <- read_csv(
+    used_file,
+    col_types = cols(id = col_character()),
+    show_col_types = FALSE
+  )
   log_message(paste("Loaded", nrow(used_facts), "used facts"))
 } else {
-  used_facts <- tibble(id = integer(), date_posted = Date())
+  used_facts <- tibble(
+    id = character(),
+    date_posted = as.Date(character())
+  )
   write_csv(used_facts, used_file)
   log_message("Created new used facts tracker")
 }
 
 # Get available facts
-available <- facts %>% 
+available <- facts %>%
   anti_join(used_facts, by = "id")
 
 # Reset if all facts used
 if (nrow(available) == 0) {
   log_message("All facts used - resetting tracker")
-  used_facts <- tibble(id = integer(), date_posted = Date())
+
+  used_facts <- tibble(
+    id = character(),
+    date_posted = as.Date(character())
+  )
+
   available <- facts
   write_csv(used_facts, used_file)
 }
+
 
 # Select random fact
 set.seed(as.numeric(Sys.Date()))  # Reproducible for the day
