@@ -75,6 +75,7 @@ jobs:
           pak::pkg_install(
             c(
               "jsonlite",
+              "stringi",
               "dplyr",
               "readr",
               "glue",
