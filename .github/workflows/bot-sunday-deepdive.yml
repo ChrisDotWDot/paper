@@ -1,64 +1,160 @@
-# .github/workflows/bot-sunday-deepdive.yml
+
 name: "Speech Science Sunday"
 
 on:
   schedule:
     - cron: '0 10 * * 0'  # Sundays at 10:00 UTC
-  workflow_dispatch:  # Manual trigger for testing
+  workflow_dispatch:
+
+# Allow the workflow to update the used-facts tracker
+permissions:
+  contents: write
 
 jobs:
   sunday-post:
     name: Post Sunday Deep Dive
     runs-on: ubuntu-24.04
-    
+
     steps:
+
+      # --------------------------------------------------
+      # 1. Checkout repository
+      # --------------------------------------------------
       - name: Checkout repository
-        uses: actions/checkout@v3
-        
+        uses: actions/checkout@v4
+
+      # --------------------------------------------------
+      # 2. Verify the checked-out script
+      # --------------------------------------------------
+      - name: Verify checked-out source
+        run: |
+          echo "GitHub reference: $GITHUB_REF"
+          echo "Commit:"
+          git log -1 --oneline
+
+          echo "Checking script version:"
+
+          grep -nF \
+            "SCRIPT VERSION: sunday-deepdive-id-fix-v2" \
+            scripts/sunday_deepdive.R
+
+      # --------------------------------------------------
+      # 3. Setup R
+      # --------------------------------------------------
       - name: Setup R
         uses: r-lib/actions/setup-r@v2
         with:
           r-version: 'release'
-          
+
+      # --------------------------------------------------
+      # 4. Install system dependencies
+      # --------------------------------------------------
       - name: Install system dependencies
         run: |
           sudo apt-get update
+
           sudo apt-get install -y --no-install-recommends \
             libcurl4-openssl-dev \
             libssl-dev \
-            libxml2-dev
-            
+            libxml2-dev \
+            libgit2-dev \
+            build-essential
+
+      # --------------------------------------------------
+      # 5. Install R packages
+      # --------------------------------------------------
       - name: Install R packages
         env:
           GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
-          PKG_SYSREQS: false
         run: |
-          install.packages("pak", repos = "https://cloud.r-project.org")
-          pak::pkg_install(c(
+          install.packages(
+            "pak",
+            repos = "https://cloud.r-project.org"
+          )
+
+          pak::pkg_install(
+            c(
+              "jsonlite",
+              "dplyr",
+              "readr",
+              "glue",
+              "lubridate",
+              "stringr",
+              "tibble",
+              "JBGruber/atrrr"
+            ),
+            dependencies = TRUE
+          )
+
+          # Verify required packages
+          required <- c(
+            "jsonlite",
+            "atrrr",
             "dplyr",
             "readr",
             "glue",
             "lubridate",
             "stringr",
-            "JBGruber/atrrr"
-          ), dependencies = TRUE)
+            "tibble"
+          )
+
+          missing <- required[
+            !vapply(
+              required,
+              requireNamespace,
+              logical(1),
+              quietly = TRUE
+            )
+          ]
+
+          if (length(missing) > 0) {
+            stop(
+              "Missing packages: ",
+              paste(missing, collapse = ", ")
+            )
+          }
+
+          message("All required R packages installed successfully.")
+
+          message("R version: ", R.version.string)
+
+          message(
+            "jsonlite version: ",
+            as.character(packageVersion("jsonlite"))
+          )
+
         shell: Rscript {0}
-      
+
+      # --------------------------------------------------
+      # 6. Run Sunday Deep Dive
+      # --------------------------------------------------
       - name: Run Sunday Deep Dive script
         env:
           ATR_PW: ${{ secrets.ATR_PW }}
           GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
         run: |
           Rscript scripts/sunday_deepdive.R
-          
+
+      # --------------------------------------------------
+      # 7. Commit tracking file
+      # --------------------------------------------------
       - name: Commit tracking file
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
-          git add content/educational/used-facts.csv || true
-          git diff --quiet && git diff --staged --quiet || git commit -m "Update used facts tracker"
-          git push || true
-        
+
+          git add content/educational/used-facts.csv
+
+          if git diff --cached --quiet; then
+            echo "No tracker changes to commit."
+          else
+            git commit -m "Update Sunday Deep Dive tracker"
+            git push
+          fi
+
+      # --------------------------------------------------
+      # 8. Upload logs
+      # --------------------------------------------------
       - name: Upload logs
         uses: actions/upload-artifact@v4
         if: always()
