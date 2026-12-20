@@ -303,9 +303,58 @@ log_message(
 )
 
 # --------------------------------------------------
-# 10. Create post content
+# 10. Create post content and enforce Bluesky limits
 # --------------------------------------------------
 
+# Bluesky maximum is 300 graphemes per post.
+# We use 295 to leave a small safety margin.
+
+MAX_GRAPHEMES <- 295L
+
+# Count Unicode grapheme clusters using stringi/ICU
+grapheme_count <- function(text) {
+  as.integer(
+    stringi::stri_count_boundaries(
+      text,
+      type = "character"
+    )
+  )
+}
+
+# Truncate safely at a grapheme boundary
+truncate_graphemes <- function(text, max_graphemes) {
+
+  if (is.na(text) || !nzchar(text)) {
+    return("")
+  }
+
+  clusters <- stringi::stri_split_boundaries(
+    text,
+    type = "character"
+  )[[1]]
+
+  if (length(clusters) <= max_graphemes) {
+    return(text)
+  }
+
+  if (max_graphemes <= 0L) {
+    return("")
+  }
+
+  if (max_graphemes == 1L) {
+    return("…")
+  }
+
+  paste0(
+    paste0(
+      clusters[seq_len(max_graphemes - 1L)],
+      collapse = ""
+    ),
+    "…"
+  )
+}
+
+# Construct introductory post
 intro_text <- glue(
   "🔬 Speech Science Sunday
 
@@ -314,21 +363,73 @@ intro_text <- glue(
 A thread 🧵"
 )
 
-detail_text <- glue(
-  "{fact_content}
+# Keep source and hashtags intact
+detail_suffix <- paste0(
+  "\n\n",
+  fact_source,
+  "\n\n",
+  "#SpeechScience #",
+  fact_category
+)
 
-{fact_source}
+# Calculate space available for the main content
+suffix_length <- grapheme_count(detail_suffix)
 
-#SpeechScience #{fact_category}"
+content_budget <- MAX_GRAPHEMES - suffix_length
+
+if (content_budget < 1L) {
+  stop("Source and hashtags leave insufficient space for fact content.")
+}
+
+# Truncate fact content only when necessary
+original_content_length <- grapheme_count(fact_content)
+
+fact_content_short <- truncate_graphemes(
+  fact_content,
+  content_budget
+)
+
+# Assemble final detail post
+detail_text <- paste0(
+  fact_content_short,
+  detail_suffix
+)
+
+# Measure final posts
+intro_length <- grapheme_count(intro_text)
+detail_length <- grapheme_count(detail_text)
+
+log_message(
+  paste("Intro length:", intro_length, "graphemes")
 )
 
 log_message(
-  paste("Intro length:", nchar(intro_text), "characters")
+  paste("Detail length:", detail_length, "graphemes")
 )
 
-log_message(
-  paste("Detail length:", nchar(detail_text), "characters")
-)
+if (original_content_length > content_budget) {
+  log_message(
+    paste(
+      "WARNING: Fact content shortened from",
+      original_content_length,
+      "to",
+      grapheme_count(fact_content_short),
+      "graphemes to fit Bluesky limit."
+    )
+  )
+}
+
+# Final safety checks
+if (intro_length > 300L || detail_length > 300L) {
+  stop("Post exceeds Bluesky's 300-grapheme limit.")
+}
+
+if (
+  nchar(enc2utf8(intro_text), type = "bytes") > 3000L ||
+  nchar(enc2utf8(detail_text), type = "bytes") > 3000L
+) {
+  stop("Post exceeds Bluesky's 3000-byte limit.")
+}
 
 # --------------------------------------------------
 # 11. Post to Bluesky
