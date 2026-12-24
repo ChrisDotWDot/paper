@@ -1,3 +1,4 @@
+
 name: "Citation Classics"
 
 on:
@@ -5,12 +6,18 @@ on:
     - cron: '0 11 * * 4'  # Thursdays at 11:00 UTC
   workflow_dispatch:
 
+# Permissions needed to commit the tracker and create pull requests
+permissions:
+  contents: write
+  pull-requests: write
+
 jobs:
   citation-post:
     name: Post Citation Classic
     runs-on: ubuntu-24.04
 
     steps:
+
       # --------------------------------------------------
       # 1. Checkout repository
       # --------------------------------------------------
@@ -18,28 +25,61 @@ jobs:
         uses: actions/checkout@v4
 
       # --------------------------------------------------
-      # 2. Setup R
+      # 2. Check for an existing tracker pull request
+      # --------------------------------------------------
+      - name: Check for pending tracker PR
+        id: pending_tracker_pr
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          count=$(gh pr list \
+            --state open \
+            --base main \
+            --head "${GITHUB_REPOSITORY_OWNER}:bot/update-posted-classics-tracker" \
+            --json number \
+            --jq 'length')
+
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+
+          echo "Open tracker PRs: $count"
+
+      # --------------------------------------------------
+      # 3. Report if a tracker PR is awaiting approval
+      # --------------------------------------------------
+      - name: Skip posting while tracker PR is open
+        if: steps.pending_tracker_pr.outputs.count != '0'
+        run: |
+          echo "An existing tracker PR is still open."
+          echo "Skipping this posting run to prevent duplicate posts."
+          echo "Merge the tracker PR before the next posting run."
+
+      # --------------------------------------------------
+      # 4. Setup R
       # --------------------------------------------------
       - name: Setup R
+        if: steps.pending_tracker_pr.outputs.count == '0'
         uses: r-lib/actions/setup-r@v2
         with:
           r-version: 'release'
 
       # --------------------------------------------------
-      # 3. Install system dependencies
+      # 5. Install system dependencies
       # --------------------------------------------------
       - name: Install system dependencies
+        if: steps.pending_tracker_pr.outputs.count == '0'
         run: |
           sudo apt-get update
+
           sudo apt-get install -y --no-install-recommends \
             libcurl4-openssl-dev \
             libssl-dev \
             libxml2-dev
 
       # --------------------------------------------------
-      # 4. Install jsonlite separately
+      # 6. Install jsonlite separately
       # --------------------------------------------------
       - name: Install jsonlite
+        if: steps.pending_tracker_pr.outputs.count == '0'
         run: |
           install.packages(
             "jsonlite",
@@ -48,21 +88,34 @@ jobs:
 
           stopifnot(requireNamespace("jsonlite", quietly = TRUE))
 
-          message("jsonlite version: ",
-                  packageVersion("jsonlite"))
+          message(
+            "jsonlite version: ",
+            packageVersion("jsonlite")
+          )
 
-          message("jsonlite location: ",
-                  find.package("jsonlite"))
+          message(
+            "jsonlite location: ",
+            find.package("jsonlite")
+          )
+
         shell: Rscript {0}
 
       # --------------------------------------------------
-      # 5. Install remaining R packages
+      # 7. Install remaining R packages
       # --------------------------------------------------
       - name: Install R packages
+        if: steps.pending_tracker_pr.outputs.count == '0'
         run: |
           install.packages(
-            c("atrrr", "dplyr", "readr", "glue",
-              "lubridate", "stringr", "tibble"),
+            c(
+              "atrrr",
+              "dplyr",
+              "readr",
+              "glue",
+              "lubridate",
+              "stringr",
+              "tibble"
+            ),
             repos = "https://cloud.r-project.org"
           )
 
@@ -94,12 +147,14 @@ jobs:
           }
 
           message("All required R packages installed successfully.")
+
         shell: Rscript {0}
 
       # --------------------------------------------------
-      # 6. Diagnose R environment and run script
+      # 8. Diagnose R environment and run script
       # --------------------------------------------------
       - name: Run Citation Classics
+        if: steps.pending_tracker_pr.outputs.count == '0'
         env:
           ATR_PW: ${{ secrets.ATR_PW }}
         run: |
@@ -130,24 +185,48 @@ jobs:
           Rscript scripts/citation_classics.R
 
       # --------------------------------------------------
-      # 7. Commit tracking file
+      # 9. Create pull request for tracker update
       # --------------------------------------------------
-      - name: Commit tracking file
+      - name: Create tracker pull request
+        if: steps.pending_tracker_pr.outputs.count == '0'
+        id: create_tracker_pr
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+          add-paths: |
+            content/classics/posted-classics.csv
+
+          commit-message: "Update posted classics tracker"
+
+          branch: bot/update-posted-classics-tracker
+
+          delete-branch: true
+
+          base: main
+
+          title: "Update posted classics tracker"
+
+          body: |
+            Automatically updates the Citation Classics
+            posting tracker following a successful Bluesky post.
+
+            Please review and merge this PR to update
+            the posted-classics tracker on main.
+
+      # --------------------------------------------------
+      # 10. Report pull request
+      # --------------------------------------------------
+      - name: Report tracker PR
+        if: steps.create_tracker_pr.outputs.pull-request-number != ''
+        env:
+          PR_URL: ${{ steps.create_tracker_pr.outputs.pull-request-url }}
         run: |
-          git config --local user.email "action@github.com"
-          git config --local user.name "GitHub Action"
-
-          git add content/classics/posted-classics.csv
-
-          if ! git diff --cached --quiet; then
-            git commit -m "Update posted classics tracker"
-            git push
-          else
-            echo "No tracker changes to commit."
-          fi
+          echo "Tracker pull request created or updated:"
+          echo "$PR_URL"
 
       # --------------------------------------------------
-      # 8. Upload logs (even if workflow fails)
+      # 11. Upload logs (even if workflow fails)
       # --------------------------------------------------
       - name: Upload logs
         uses: actions/upload-artifact@v4
