@@ -6,9 +6,10 @@ on:
     - cron: '0 10 * * 0'  # Sundays at 10:00 UTC
   workflow_dispatch:
 
-# Allow the workflow to update the used-facts tracker
+# Permissions required to update the tracker through a PR
 permissions:
   contents: write
+  pull-requests: write
 
 jobs:
   sunday-post:
@@ -24,32 +25,49 @@ jobs:
         uses: actions/checkout@v4
 
       # --------------------------------------------------
-      # 2. Verify the checked-out script
+      # 2. Check for an existing tracker pull request
       # --------------------------------------------------
-      - name: Verify checked-out source
+      - name: Check for pending tracker PR
+        id: pending_tracker_pr
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY_OWNER: ${{ github.repository_owner }}
         run: |
-          echo "GitHub reference: $GITHUB_REF"
-          echo "Commit:"
-          git log -1 --oneline
+          count=$(gh pr list \
+            --state open \
+            --base main \
+            --head "${REPOSITORY_OWNER}:bot/update-used-facts-tracker" \
+            --json number \
+            --jq 'length')
 
-          echo "Checking script version:"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
 
-          grep -nF \
-            "SCRIPT VERSION: sunday-deepdive-id-fix-v2" \
-            scripts/sunday_deepdive.R
+          echo "Open tracker PRs: $count"
 
       # --------------------------------------------------
-      # 3. Setup R
+      # 3. Skip posting if previous tracker PR is unmerged
+      # --------------------------------------------------
+      - name: Skip posting while tracker PR is open
+        if: steps.pending_tracker_pr.outputs.count != '0'
+        run: |
+          echo "An existing Sunday Deep Dive tracker PR is open."
+          echo "Skipping this posting run to prevent duplicate posts."
+          echo "Please review and merge the tracker PR."
+
+      # --------------------------------------------------
+      # 4. Setup R
       # --------------------------------------------------
       - name: Setup R
+        if: steps.pending_tracker_pr.outputs.count == '0'
         uses: r-lib/actions/setup-r@v2
         with:
           r-version: 'release'
 
       # --------------------------------------------------
-      # 4. Install system dependencies
+      # 5. Install system dependencies
       # --------------------------------------------------
       - name: Install system dependencies
+        if: steps.pending_tracker_pr.outputs.count == '0'
         run: |
           sudo apt-get update
 
@@ -58,12 +76,14 @@ jobs:
             libssl-dev \
             libxml2-dev \
             libgit2-dev \
+            libicu-dev \
             build-essential
 
       # --------------------------------------------------
-      # 5. Install R packages
+      # 6. Install R packages
       # --------------------------------------------------
       - name: Install R packages
+        if: steps.pending_tracker_pr.outputs.count == '0'
         env:
           GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -90,13 +110,14 @@ jobs:
           # Verify required packages
           required <- c(
             "jsonlite",
-            "atrrr",
+            "stringi",
             "dplyr",
             "readr",
             "glue",
             "lubridate",
             "stringr",
-            "tibble"
+            "tibble",
+            "atrrr"
           )
 
           missing <- required[
@@ -120,6 +141,11 @@ jobs:
           message("R version: ", R.version.string)
 
           message(
+            "stringi version: ",
+            as.character(packageVersion("stringi"))
+          )
+
+          message(
             "jsonlite version: ",
             as.character(packageVersion("jsonlite"))
           )
@@ -127,9 +153,10 @@ jobs:
         shell: Rscript {0}
 
       # --------------------------------------------------
-      # 6. Run Sunday Deep Dive
+      # 7. Run Sunday Deep Dive script
       # --------------------------------------------------
       - name: Run Sunday Deep Dive script
+        if: steps.pending_tracker_pr.outputs.count == '0'
         env:
           ATR_PW: ${{ secrets.ATR_PW }}
           GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
@@ -137,24 +164,49 @@ jobs:
           Rscript scripts/sunday_deepdive.R
 
       # --------------------------------------------------
-      # 7. Commit tracking file
+      # 8. Create pull request for tracker update
       # --------------------------------------------------
-      - name: Commit tracking file
+      - name: Create tracker pull request
+        if: steps.pending_tracker_pr.outputs.count == '0'
+        id: create_tracker_pr
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+          add-paths: |
+            content/educational/used-facts.csv
+
+          commit-message: "Update Sunday Deep Dive tracker"
+
+          branch: bot/update-used-facts-tracker
+
+          delete-branch: true
+
+          base: main
+
+          title: "Update Sunday Deep Dive tracker"
+
+          body: |
+            Automatically updates the Sunday Deep Dive
+            used-facts tracker following a successful
+            Bluesky post.
+
+            Please review and merge this PR to update
+            the tracker on main.
+
+      # --------------------------------------------------
+      # 9. Report pull request
+      # --------------------------------------------------
+      - name: Report tracker PR
+        if: steps.create_tracker_pr.outputs.pull-request-number != ''
+        env:
+          PR_URL: ${{ steps.create_tracker_pr.outputs.pull-request-url }}
         run: |
-          git config --local user.email "action@github.com"
-          git config --local user.name "GitHub Action"
-
-          git add content/educational/used-facts.csv
-
-          if git diff --cached --quiet; then
-            echo "No tracker changes to commit."
-          else
-            git commit -m "Update Sunday Deep Dive tracker"
-            git push
-          fi
+          echo "Sunday Deep Dive tracker PR created or updated:"
+          echo "$PR_URL"
 
       # --------------------------------------------------
-      # 8. Upload logs
+      # 10. Upload logs
       # --------------------------------------------------
       - name: Upload logs
         uses: actions/upload-artifact@v4
